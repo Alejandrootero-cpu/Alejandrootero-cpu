@@ -20,6 +20,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.STATS_TOKEN }}
           GH_USER: ${{ github.repository_owner }}
+          GH_TOKEN_2: ${{ secrets.STATS_TOKEN_EMPRESA }}
+          GH_USER_2: ${{ vars.STATS_USER_EMPRESA }}
         run: python scripts/generate_stats.py
       - name: Guardar cambios
         run: |

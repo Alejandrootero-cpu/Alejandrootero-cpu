@@ -18,7 +18,7 @@ QUERY = """
 query($login:String!){
   user(login:$login){
     followers{totalCount}
-    repositories(ownerAffiliations:OWNER,isFork:false,first:100,orderBy:{field:PUSHED_AT,direction:DESC}){
+    repositories(ownerAffiliations:[OWNER,ORGANIZATION_MEMBER],isFork:false,first:100,orderBy:{field:PUSHED_AT,direction:DESC}){
       totalCount
       nodes{stargazerCount languages(first:6,orderBy:{field:SIZE,direction:DESC}){edges{size node{name color}}}}
     }
@@ -30,10 +30,10 @@ query($login:String!){
   }
 }"""
 
-def fetch(token):
+def fetch(token, login):
     req = urllib.request.Request(
         "https://api.github.com/graphql",
-        data=json.dumps({"query": QUERY, "variables": {"login": USER}}).encode(),
+        data=json.dumps({"query": QUERY, "variables": {"login": login}}).encode(),
         headers={"Authorization": f"bearer {token}", "Content-Type": "application/json", "User-Agent": "profile-hud"})
     with urllib.request.urlopen(req, timeout=40) as r:
         d = json.load(r)
@@ -55,6 +55,23 @@ def demo_data():
         {"stargazerCount": 0, "languages": langs(("TypeScript", 600, "#3178c6"), ("JavaScript", 200, "#f1e05a"), ("CSS", 90, "#563d7c"), ("Python", 70, "#3572A5"), ("PLpgSQL", 40, "#336790"))}]},
         "contributionsCollection": {"totalCommitContributions": 0, "totalPullRequestContributions": 0, "totalIssueContributions": 0, "restrictedContributionsCount": 0,
         "contributionCalendar": {"totalContributions": sum(x["contributionCount"] for w in weeks for x in w["contributionDays"]), "weeks": weeks}}}
+
+
+def merge(users):
+    """Suma varias cuentas (personal + empresa): calendario por fecha, repos, lenguajes y totales."""
+    if len(users) == 1: return users[0]
+    by_date = {}
+    for u in users:
+        for w in u["contributionsCollection"]["contributionCalendar"]["weeks"]:
+            for d in w["contributionDays"]:
+                by_date[d["date"]] = by_date.get(d["date"], 0) + d["contributionCount"]
+    first = users[0]["contributionsCollection"]["contributionCalendar"]["weeks"]
+    weeks = [{"contributionDays": [{"date": d["date"], "contributionCount": by_date.get(d["date"], 0)} for d in w["contributionDays"]]} for w in first]
+    cc = {k: sum(u["contributionsCollection"][k] for u in users) for k in ("totalCommitContributions", "totalPullRequestContributions", "totalIssueContributions", "restrictedContributionsCount")}
+    cc["contributionCalendar"] = {"totalContributions": sum(by_date.values()), "weeks": weeks}
+    return {"followers": {"totalCount": sum(u["followers"]["totalCount"] for u in users)},
+            "repositories": {"totalCount": sum(u["repositories"]["totalCount"] for u in users), "nodes": [n for u in users for n in u["repositories"]["nodes"]]},
+            "contributionsCollection": cc}
 
 def streaks(days):
     today = dt.date.today(); counts = {dt.date.fromisoformat(x["date"]): x["contributionCount"] for x in days}
@@ -97,7 +114,7 @@ def empty_svg(msg):
         f'<text class="mono" x="40" y="104" font-size="15" fill="#a5f3fc">{E(msg)}</text>') + deco(w, h)
     return f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">{HEAD}{STYLE}{b}</svg>'
 
-def render(u):
+def render(u, n_cuentas=1):
     cc = u["contributionsCollection"]; cal = cc["contributionCalendar"]
     days = [x for w in cal["weeks"] for x in w["contributionDays"]]
     cur, best = streaks(days)
@@ -117,7 +134,7 @@ def render(u):
               f'<text class="mono" x="{x+16}" y="55" font-size="13" letter-spacing="2" fill="#a5f3fc">{k}</text>'
               f'<text class="mono" x="{x+16}" y="98" font-size="38" fill="#f8fafc" filter="url(#glow)">{E(str(v))}</text>')
     # mapa de calor
-    b += '<text class="mono" x="30" y="146" font-size="13" letter-spacing="3" fill="#a5f3fc">// ACTIVIDAD · INCLUYE REPOS PRIVADOS</text>'
+    b += f'<text class="mono" x="30" y="146" font-size="13" letter-spacing="3" fill="#a5f3fc">// ACTIVIDAD · INCLUYE REPOS PRIVADOS{' · '+str(n_cuentas)+' CUENTAS' if n_cuentas>1 else ''}</text>'
     mx = max((x["contributionCount"] for x in days), default=1) or 1
     cell, gap = 14, 3; x0, y0 = 30, 160
     cols = cal["weeks"][-52:]
@@ -143,12 +160,15 @@ def render(u):
     return f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">{HEAD}{STYLE}{b}</svg>'
 
 def main():
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    # Cuenta 1 (personal): GH_TOKEN / GH_USER.  Cuenta 2 (empresa, opcional): GH_TOKEN_2 / GH_USER_2.
+    accounts = [(USER, os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"))]
+    if os.environ.get("GH_TOKEN_2") and os.environ.get("GH_USER_2"):
+        accounts.append((os.environ["GH_USER_2"], os.environ["GH_TOKEN_2"]))
     try:
-        if DEMO: data = demo_data()
-        elif not token: raise RuntimeError("falta el token GH_TOKEN")
-        else: data = fetch(token)
-        svg = render(data)
+        if DEMO: data = merge([demo_data(), demo_data()]) if "--demo2" in sys.argv else demo_data()
+        elif not accounts[0][1]: raise RuntimeError("falta el token GH_TOKEN")
+        else: data = merge([fetch(t, l) for l, t in accounts])
+        svg = render(data, len(accounts) if not DEMO else (2 if "--demo2" in sys.argv else 1))
     except Exception as e:
         print("ERROR:", e, file=sys.stderr)
         if os.path.exists(OUT) and not DEMO: sys.exit(1)   # conserva el ultimo panel bueno
