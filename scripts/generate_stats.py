@@ -20,7 +20,7 @@ query($login:String!){
     followers{totalCount}
     repositories(ownerAffiliations:[OWNER,ORGANIZATION_MEMBER],isFork:false,first:100,orderBy:{field:PUSHED_AT,direction:DESC}){
       totalCount
-      nodes{stargazerCount languages(first:6,orderBy:{field:SIZE,direction:DESC}){edges{size node{name color}}}}
+      nodes{name owner{login} stargazerCount languages(first:6,orderBy:{field:SIZE,direction:DESC}){edges{size node{name color}}}}
     }
     contributionsCollection{
       totalCommitContributions totalPullRequestContributions totalIssueContributions
@@ -39,7 +39,32 @@ def fetch(token, login):
         d = json.load(r)
     if "errors" in d or not d.get("data", {}).get("user"):
         raise RuntimeError(d.get("errors") or "usuario no encontrado")
-    return d["data"]["user"]
+    u = d["data"]["user"]
+    u["_stats"] = repo_stats(token, login, u["repositories"]["nodes"])
+    return u
+
+
+def rest(url, token):
+    req = urllib.request.Request(url, headers={"Authorization": f"bearer {token}", "Accept": "application/vnd.github+json", "User-Agent": "profile-hud"})
+    with urllib.request.urlopen(req, timeout=40) as r:
+        return r.status, (json.load(r) if r.status == 200 else None)
+
+def repo_stats(token, login, nodes):
+    """Commits y lineas +/- del usuario en cada repo (estadisticas de GitHub). Solo numeros, nunca codigo."""
+    import time
+    tot = {"commits": 0, "add": 0, "del": 0, "repos_ok": 0}
+    for n in nodes:
+        url = f"https://api.github.com/repos/{n['owner']['login']}/{n['name']}/stats/contributors"
+        for intento in range(4):
+            try: code, data = rest(url, token)
+            except Exception: code, data = 0, None
+            if code == 202: time.sleep(4); continue   # GitHub aun esta calculando
+            break
+        if code != 200 or not data: continue
+        for c in data:
+            if c.get("author") and c["author"]["login"].lower() == login.lower():
+                tot["commits"] += c["total"]; tot["add"] += sum(w["a"] for w in c["weeks"]); tot["del"] += sum(w["d"] for w in c["weeks"]); tot["repos_ok"] += 1
+    return tot
 
 def demo_data():
     import random; random.seed(7)
@@ -51,7 +76,7 @@ def demo_data():
             days.append({"date": d.isoformat(), "contributionCount": max(0, int(random.gauss(3, 4))) if d <= today else 0}); d += dt.timedelta(days=1)
         weeks.append({"contributionDays": days})
     langs = lambda *x: {"edges": [{"size": s, "node": {"name": n, "color": c}} for n, s, c in x]}
-    return {"followers": {"totalCount": 0}, "repositories": {"totalCount": 12, "nodes": [
+    return {"_stats": {"commits": 586, "add": 91979, "del": 22311, "repos_ok": 3}, "followers": {"totalCount": 0}, "repositories": {"totalCount": 12, "nodes": [
         {"stargazerCount": 0, "languages": langs(("TypeScript", 600, "#3178c6"), ("JavaScript", 200, "#f1e05a"), ("CSS", 90, "#563d7c"), ("Python", 70, "#3572A5"), ("PLpgSQL", 40, "#336790"))}]},
         "contributionsCollection": {"totalCommitContributions": 0, "totalPullRequestContributions": 0, "totalIssueContributions": 0, "restrictedContributionsCount": 0,
         "contributionCalendar": {"totalContributions": sum(x["contributionCount"] for w in weeks for x in w["contributionDays"]), "weeks": weeks}}}
@@ -69,7 +94,8 @@ def merge(users):
     weeks = [{"contributionDays": [{"date": d["date"], "contributionCount": by_date.get(d["date"], 0)} for d in w["contributionDays"]]} for w in first]
     cc = {k: sum(u["contributionsCollection"][k] for u in users) for k in ("totalCommitContributions", "totalPullRequestContributions", "totalIssueContributions", "restrictedContributionsCount")}
     cc["contributionCalendar"] = {"totalContributions": sum(by_date.values()), "weeks": weeks}
-    return {"followers": {"totalCount": sum(u["followers"]["totalCount"] for u in users)},
+    st = {k: sum(u.get("_stats", {}).get(k, 0) for u in users) for k in ("commits", "add", "del", "repos_ok")}
+    return {"_stats": st, "followers": {"totalCount": sum(u["followers"]["totalCount"] for u in users)},
             "repositories": {"totalCount": sum(u["repositories"]["totalCount"] for u in users), "nodes": [n for u in users for n in u["repositories"]["nodes"]]},
             "contributionsCollection": cc}
 
@@ -125,7 +151,11 @@ def render(u, n_cuentas=1):
             n = e["node"]; langs.setdefault(n["name"], [0, n["color"] or "#22d3ee"])[0] += e["size"]
     tot = sum(v[0] for v in langs.values()) or 1
     top = sorted(langs.items(), key=lambda kv: -kv[1][0])[:6]
-    w = 1000; h = 400
+    st = u.get("_stats") or {}
+    has = st.get("repos_ok", 0) > 0
+    dy = 104 if has else 0
+    fmt = lambda n: f"{n:,}".replace(",", ".")
+    w = 1000; h = 400 + dy
     b = frame(w, h)
     tiles = [("CONTRIBUCIONES", cal["totalContributions"]), ("RACHA ACTUAL", f"{cur} d"), ("MEJOR RACHA", f"{best} d"), ("REPOSITORIOS", u["repositories"]["totalCount"])]
     for i, (k, v) in enumerate(tiles):
@@ -133,10 +163,17 @@ def render(u, n_cuentas=1):
         b += (f'<rect x="{x}" y="28" width="220" height="84" rx="8" fill="#22d3ee" fill-opacity=".06" stroke="#22d3ee" stroke-opacity=".4"/>'
               f'<text class="mono" x="{x+16}" y="55" font-size="13" letter-spacing="2" fill="#a5f3fc">{k}</text>'
               f'<text class="mono" x="{x+16}" y="98" font-size="38" fill="#f8fafc" filter="url(#glow)">{E(str(v))}</text>')
+    if has:
+        t2 = [("COMMITS TOTALES", fmt(st["commits"]), "#f8fafc"), ("LÍNEAS AÑADIDAS", "+" + fmt(st["add"]), "#4ade80"), ("LÍNEAS ELIMINADAS", "-" + fmt(st["del"]), "#f87171")]
+        for i, (k, v, col) in enumerate(t2):
+            x = 30 + i * 318
+            b += (f'<rect x="{x}" y="126" width="300" height="84" rx="8" fill="#22d3ee" fill-opacity=".06" stroke="#22d3ee" stroke-opacity=".4"/>'
+                  f'<text class="mono" x="{x+16}" y="153" font-size="13" letter-spacing="2" fill="#a5f3fc">{k}</text>'
+                  f'<text class="mono" x="{x+16}" y="196" font-size="36" fill="{col}" filter="url(#glow)">{v}</text>')
     # mapa de calor
-    b += f'<text class="mono" x="30" y="146" font-size="13" letter-spacing="3" fill="#a5f3fc">// ACTIVIDAD · INCLUYE REPOS PRIVADOS{' · '+str(n_cuentas)+' CUENTAS' if n_cuentas>1 else ''}</text>'
+    b += f'<text class="mono" x="30" y="{146+dy}" font-size="13" letter-spacing="3" fill="#a5f3fc">// ACTIVIDAD · INCLUYE REPOS PRIVADOS{' · '+str(n_cuentas)+' CUENTAS' if n_cuentas>1 else ''}</text>'
     mx = max((x["contributionCount"] for x in days), default=1) or 1
-    cell, gap = 14, 3; x0, y0 = 30, 160
+    cell, gap = 14, 3; x0, y0 = 30, 160 + dy
     cols = cal["weeks"][-52:]
     for wi, wk in enumerate(cols):
         for di, d in enumerate(wk["contributionDays"]):
@@ -144,7 +181,7 @@ def render(u, n_cuentas=1):
             fill = ["#0f2a3a", "#0e6a80", "#1596b0", "#22d3ee", "#a5f3fc"][lvl]
             b += f'<rect class="cell" x="{x0+wi*(cell+gap)}" y="{y0+di*(cell+gap)}" width="{cell}" height="{cell}" rx="3" fill="{fill}" style="animation-delay:{wi*0.03:.2f}s"/>'
     # lenguajes
-    ly = 300
+    ly = 300 + dy
     b += f'<text class="mono" x="30" y="{ly}" font-size="13" letter-spacing="3" fill="#a5f3fc">// LENGUAJES MÁS USADOS</text>'
     bx, bw = 30, 940; cx = bx
     for n, (sz, col) in top:
@@ -155,7 +192,7 @@ def render(u, n_cuentas=1):
         label = f"{n} {100*sz/tot:.0f}%"
         b += (f'<circle cx="{lx+6}" cy="{ly+56}" r="6" fill="{E(col)}"/>'
               f'<text class="mono" x="{lx+18}" y="{ly+61}" font-size="14" fill="#f1f5f9">{E(label)}</text>'); lx += 18 + len(label) * 8.6 + 22
-    foot = f'{cc["totalCommitContributions"]} commits · {cc["totalPullRequestContributions"]} PRs · {cc["totalIssueContributions"]} issues · {stars} estrellas · actualizado {dt.date.today().isoformat()}'
+    foot = f'{(fmt(st["commits"]) if has else cc["totalCommitContributions"])} commits · {cc["totalPullRequestContributions"]} PRs · {cc["totalIssueContributions"]} issues · {stars} estrellas · actualizado {dt.date.today().isoformat()}'
     b += f'<text class="mono" x="30" y="{h-18}" font-size="13" fill="#67e8f9">{E(foot)}</text>' + deco(w, h)
     return f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">{HEAD}{STYLE}{b}</svg>'
 
