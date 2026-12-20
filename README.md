@@ -22,7 +22,7 @@
 
 <img src="./brands.svg" alt="Marcas que confían en Trayvol: FerSuan Electronics, MasavBox, MD Cobos, ETYECU, Wallsframe" width="100%" />
 
-<a href="https://app.wallsframe.academy"><img src="./hud/c_wallsframe_v2.svg" alt="Wallsframe Academy" width="100%" /></a>
+<a href="https://app.wallsframe.academy"><img src="./hud/c_wallsframe_v3.svg" alt="Wallsframe Academy" width="100%" /></a>
 
 <a href="https://subly.dewis.dev"><img src="./hud/c_subly.svg" alt="Subly+" width="100%" /></a>
 
