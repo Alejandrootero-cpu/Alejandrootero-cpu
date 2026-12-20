@@ -52,7 +52,7 @@ def rest(url, token):
 def repo_stats(token, login, nodes):
     """Commits y lineas +/- del usuario en cada repo (estadisticas de GitHub). Solo numeros, nunca codigo."""
     import time
-    tot = {"commits": 0, "add": 0, "del": 0, "repos_ok": 0}
+    tot = {"commits": 0, "add": 0, "del": 0, "repos_ok": 0, "repos_total": len(nodes), "codes": {}, "sin_autor": 0}
     for n in nodes:
         url = f"https://api.github.com/repos/{n['owner']['login']}/{n['name']}/stats/contributors"
         for intento in range(4):
@@ -60,10 +60,14 @@ def repo_stats(token, login, nodes):
             except Exception: code, data = 0, None
             if code == 202: time.sleep(4); continue   # GitHub aun esta calculando
             break
+        tot["codes"][str(code)] = tot["codes"].get(str(code), 0) + 1
         if code != 200 or not data: continue
+        hit = False
         for c in data:
             if c.get("author") and c["author"]["login"].lower() == login.lower():
+                hit = True
                 tot["commits"] += c["total"]; tot["add"] += sum(w["a"] for w in c["weeks"]); tot["del"] += sum(w["d"] for w in c["weeks"]); tot["repos_ok"] += 1
+        if not hit: tot["sin_autor"] += 1
     return tot
 
 def demo_data():
@@ -84,7 +88,9 @@ def demo_data():
 
 def merge(users):
     """Suma varias cuentas (personal + empresa): calendario por fecha, repos, lenguajes y totales."""
-    if len(users) == 1: return users[0]
+    if len(users) == 1:
+        users[0].setdefault("_stats", {})["diag"] = [{k: users[0].get("_stats", {}).get(k) for k in ("repos_total", "repos_ok", "sin_autor", "codes", "commits")}]
+        return users[0]
     by_date = {}
     for u in users:
         for w in u["contributionsCollection"]["contributionCalendar"]["weeks"]:
@@ -94,7 +100,8 @@ def merge(users):
     weeks = [{"contributionDays": [{"date": d["date"], "contributionCount": by_date.get(d["date"], 0)} for d in w["contributionDays"]]} for w in first]
     cc = {k: sum(u["contributionsCollection"][k] for u in users) for k in ("totalCommitContributions", "totalPullRequestContributions", "totalIssueContributions", "restrictedContributionsCount")}
     cc["contributionCalendar"] = {"totalContributions": sum(by_date.values()), "weeks": weeks}
-    st = {k: sum(u.get("_stats", {}).get(k, 0) for u in users) for k in ("commits", "add", "del", "repos_ok")}
+    st = {k: sum(u.get("_stats", {}).get(k, 0) for u in users) for k in ("commits", "add", "del", "repos_ok", "repos_total", "sin_autor")}
+    st["diag"] = [{k: u.get("_stats", {}).get(k) for k in ("repos_total", "repos_ok", "sin_autor", "codes", "commits")} for u in users]
     return {"_stats": st, "followers": {"totalCount": sum(u["followers"]["totalCount"] for u in users)},
             "repositories": {"totalCount": sum(u["repositories"]["totalCount"] for u in users), "nodes": [n for u in users for n in u["repositories"]["nodes"]]},
             "contributionsCollection": cc}
@@ -194,7 +201,8 @@ def render(u, n_cuentas=1):
               f'<text class="mono" x="{lx+18}" y="{ly+61}" font-size="14" fill="#f1f5f9">{E(label)}</text>'); lx += 18 + len(label) * 8.6 + 22
     foot = f'{(fmt(st["commits"]) if has else cc["totalCommitContributions"])} commits · {cc["totalPullRequestContributions"]} PRs · {cc["totalIssueContributions"]} issues · {stars} estrellas · actualizado {dt.date.today().isoformat()}'
     b += f'<text class="mono" x="30" y="{h-18}" font-size="13" fill="#67e8f9">{E(foot)}</text>' + deco(w, h)
-    return f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">{HEAD}{STYLE}{b}</svg>'
+    diag = json.dumps(st.get('diag', []))
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}"><!-- diag: {diag} -->{HEAD}{STYLE}{b}</svg>'
 
 def main():
     # Cuenta 1 (personal): GH_TOKEN / GH_USER.  Cuenta 2 (empresa, opcional): GH_TOKEN_2 / GH_USER_2.
