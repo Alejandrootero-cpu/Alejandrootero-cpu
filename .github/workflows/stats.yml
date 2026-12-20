@@ -1,0 +1,30 @@
+name: Actualizar telemetria HUD
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"     # cada 6 horas
+  workflow_dispatch:           # boton "Run workflow" para probarlo a mano
+
+permissions:
+  contents: write
+
+jobs:
+  stats:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Generar hud/telemetria.svg
+        env:
+          GH_TOKEN: ${{ secrets.STATS_TOKEN }}
+          GH_USER: ${{ github.repository_owner }}
+        run: python scripts/generate_stats.py
+      - name: Guardar cambios
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add hud/telemetria.svg
+          git diff --cached --quiet || git commit -m "chore: actualizar telemetria"
+          git push

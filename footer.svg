@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="150" viewBox="0 0 1000 150">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1a0508"/>
+      <stop offset="0.5" stop-color="#04121f"/>
+      <stop offset="1" stop-color="#020617"/>
+    </linearGradient>
+    <linearGradient id="line" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ef4444"/>
+      <stop offset="0.5" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity=".2"/>
+    </linearGradient>
+    <radialGradient id="core" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#fff"/>
+      <stop offset="0.4" stop-color="#a5f3fc"/>
+      <stop offset="1" stop-color="#0891b2" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#22d3ee" stroke-opacity=".07"/>
+    </pattern>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="3" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <clipPath id="frame"><rect width="1000" height="150" rx="12"/></clipPath>
+  </defs>
+  <style>
+    .mono { font-family:Consolas,'SFMono-Regular','Liberation Mono',Menlo,monospace;font-weight:700; }
+    .spin { transform-origin: 90px 75px; animation: spin 10s linear infinite; }
+    .spinr { transform-origin: 90px 75px; animation: spin 6s linear infinite reverse; }
+    .pulse { transform-origin: 90px 75px; animation: pulse 2s ease-in-out infinite; }
+    .ecg { stroke-dasharray: 260 740; animation: ecg 3.2s linear infinite; }
+    .blink { animation: blink 1s steps(2, start) infinite; }
+    .scan { animation: scan 5s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes pulse { 0%,100% { transform: scale(.85); } 50% { transform: scale(1.15); } }
+    @keyframes ecg { from { stroke-dashoffset: 260; } to { stroke-dashoffset: -740; } }
+    @keyframes blink { to { opacity: 0; } }
+    @keyframes scan { from { transform: translateX(-120px); } to { transform: translateX(1120px); } }
+  </style>
+  <g clip-path="url(#frame)">
+    <rect width="1000" height="150" fill="url(#bg)"/>
+    <rect width="1000" height="150" fill="url(#grid)"/>
+
+    <!-- mini reactor -->
+    <g fill="none" stroke="#22d3ee" filter="url(#glow)">
+      <g class="spin"><circle cx="90" cy="75" r="50" stroke-width="3" stroke-dasharray="40 12"/></g>
+      <g class="spinr"><circle cx="90" cy="75" r="36" stroke="#ef4444" stroke-width="2" stroke-dasharray="4 6"/></g>
+      <circle cx="90" cy="75" r="24" stroke-opacity=".8"/>
+    </g>
+    <g class="pulse"><circle cx="90" cy="75" r="20" fill="url(#core)"/><circle cx="90" cy="75" r="7" fill="#fff" filter="url(#glow)"/></g>
+
+    <!-- ECG -->
+    <path d="M170 75H300l12-4 8 4h30l10-34 14 62 12-36 8 8h80l12-4 8 4h60l10-26 14 50 12-24h120l12-4 8 4H830" fill="none" stroke="#22d3ee" stroke-opacity=".15" stroke-width="2"/>
+    <path class="ecg" d="M170 75H300l12-4 8 4h30l10-34 14 62 12-36 8 8h80l12-4 8 4h60l10-26 14 50 12-24h120l12-4 8 4H830" fill="none" stroke="url(#line)" stroke-width="2.5" filter="url(#glow)" pathLength="1000"/>
+
+    <!-- texto -->
+    <g class="mono" text-anchor="middle">
+      <text x="500" y="122" font-size="14" letter-spacing="4" fill="#67e8f9">SISTEMA EN LÍNEA · TODOS LOS PROTOCOLOS ACTIVOS</text>
+      <text x="500" y="26" font-size="14" letter-spacing="5" fill="#ef4444" opacity=".9">// FIN DE LA TRANSMISIÓN</text>
+    </g>
+    <g class="mono" font-size="14" fill="#67e8f9">
+      <text x="860" y="60">ESTADO</text>
+      <text x="860" y="80" fill="#e0f2fe" font-size="15" font-weight="bold">ESTABLE</text>
+      <rect class="blink" x="940" y="70" width="9" height="12" fill="#22d3ee"/>
+    </g>
+
+    <rect class="scan" x="0" y="0" width="120" height="150" fill="#22d3ee" opacity=".07"/>
+
+    <g fill="none" stroke="#22d3ee" stroke-width="2" opacity=".8">
+      <path d="M12 34V12H34"/><path d="M966 12H988V34"/>
+      <path d="M12 116V138H34"/><path d="M966 138H988V116"/>
+    </g>
+  </g>
+  <rect x="1" y="1" width="998" height="148" rx="11" fill="none" stroke="#22d3ee" stroke-opacity=".35"/>
+</svg>

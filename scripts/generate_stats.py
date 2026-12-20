@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Genera hud/telemetria.svg con tus estadisticas reales de GitHub (estilo HUD).
+
+Uso:
+  GH_TOKEN=<token> python scripts/generate_stats.py [usuario]
+  python scripts/generate_stats.py --demo      # solo para ver el diseno con datos de ejemplo
+
+Sin token o con error de red escribe el panel en estado "SIN SINCRONIZAR" (sin numeros inventados).
+Los repos privados solo aportan conteos y lenguajes; nunca se muestran nombres.
+"""
+import json, os, sys, urllib.request, datetime as dt, html
+
+OUT = os.path.join(os.path.dirname(__file__), "..", "hud", "telemetria.svg")
+USER = next((a for a in sys.argv[1:] if not a.startswith("--")), os.environ.get("GH_USER", "Alejandrootero-cpu"))
+DEMO = "--demo" in sys.argv
+
+QUERY = """
+query($login:String!){
+  user(login:$login){
+    followers{totalCount}
+    repositories(ownerAffiliations:OWNER,isFork:false,first:100,orderBy:{field:PUSHED_AT,direction:DESC}){
+      totalCount
+      nodes{stargazerCount languages(first:6,orderBy:{field:SIZE,direction:DESC}){edges{size node{name color}}}}
+    }
+    contributionsCollection{
+      totalCommitContributions totalPullRequestContributions totalIssueContributions
+      restrictedContributionsCount
+      contributionCalendar{totalContributions weeks{contributionDays{date contributionCount}}}
+    }
+  }
+}"""
+
+def fetch(token):
+    req = urllib.request.Request(
+        "https://api.github.com/graphql",
+        data=json.dumps({"query": QUERY, "variables": {"login": USER}}).encode(),
+        headers={"Authorization": f"bearer {token}", "Content-Type": "application/json", "User-Agent": "profile-hud"})
+    with urllib.request.urlopen(req, timeout=40) as r:
+        d = json.load(r)
+    if "errors" in d or not d.get("data", {}).get("user"):
+        raise RuntimeError(d.get("errors") or "usuario no encontrado")
+    return d["data"]["user"]
+
+def demo_data():
+    import random; random.seed(7)
+    today = dt.date.today(); start = today - dt.timedelta(days=364)
+    weeks, d = [], start - dt.timedelta(days=(start.weekday() + 1) % 7)
+    for _ in range(53):
+        days = []
+        for _ in range(7):
+            days.append({"date": d.isoformat(), "contributionCount": max(0, int(random.gauss(3, 4))) if d <= today else 0}); d += dt.timedelta(days=1)
+        weeks.append({"contributionDays": days})
+    langs = lambda *x: {"edges": [{"size": s, "node": {"name": n, "color": c}} for n, s, c in x]}
+    return {"followers": {"totalCount": 0}, "repositories": {"totalCount": 12, "nodes": [
+        {"stargazerCount": 0, "languages": langs(("TypeScript", 600, "#3178c6"), ("JavaScript", 200, "#f1e05a"), ("CSS", 90, "#563d7c"), ("Python", 70, "#3572A5"), ("PLpgSQL", 40, "#336790"))}]},
+        "contributionsCollection": {"totalCommitContributions": 0, "totalPullRequestContributions": 0, "totalIssueContributions": 0, "restrictedContributionsCount": 0,
+        "contributionCalendar": {"totalContributions": sum(x["contributionCount"] for w in weeks for x in w["contributionDays"]), "weeks": weeks}}}
+
+def streaks(days):
+    today = dt.date.today(); counts = {dt.date.fromisoformat(x["date"]): x["contributionCount"] for x in days}
+    best = cur = run = 0
+    for day in sorted(counts):
+        if day > today: continue
+        run = run + 1 if counts[day] > 0 else 0
+        best = max(best, run)
+    d = today
+    if counts.get(d, 0) == 0: d -= dt.timedelta(days=1)  # hoy aun no cuenta como racha rota
+    while counts.get(d, 0) > 0: cur += 1; d -= dt.timedelta(days=1)
+    return cur, best
+
+STYLE = """<style>
+.mono{font-family:Consolas,'SFMono-Regular','Liberation Mono',Menlo,monospace;font-weight:700}
+.blink{animation:bl 1.1s steps(2,start) infinite}@keyframes bl{to{opacity:0}}
+.corner{animation:cn 3s ease-in-out infinite}@keyframes cn{0%,100%{opacity:.4}50%{opacity:1}}
+.scan{animation:sc 7s linear infinite}@keyframes sc{from{transform:translateY(-70px)}to{transform:translateY(var(--h))}}
+.cell{opacity:0;animation:ce .5s ease forwards}@keyframes ce{to{opacity:1}}
+.grow{transform-box:fill-box;transform-origin:left center;animation:gr 1.4s cubic-bezier(.3,.7,.2,1) both}@keyframes gr{from{transform:scaleX(0)}}
+</style>"""
+HEAD = """<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#020617"/><stop offset="1" stop-color="#04121f"/></linearGradient>
+<pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#22d3ee" stroke-opacity=".06"/></pattern>
+<filter id="glow" x="-30%" y="-60%" width="160%" height="220%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>"""
+E = html.escape
+
+def frame(w, h):
+    return (f'<rect width="{w}" height="{h}" rx="12" fill="url(#bg)"/><rect width="{w}" height="{h}" rx="12" fill="url(#grid)"/>')
+def deco(w, h):
+    return (f'<g class="corner" fill="none" stroke="#22d3ee" stroke-width="2"><path d="M10 30V10H30"/><path d="M{w-30} 10H{w-10}V30"/><path d="M10 {h-30}V{h-10}H30"/><path d="M{w-30} {h-10}H{w-10}V{h-30}"/></g>'
+            f'<g style="--h:{h+20}px"><rect class="scan" width="{w}" height="60" fill="#22d3ee" opacity=".045"/></g>'
+            f'<rect x="1" y="1" width="{w-2}" height="{h-2}" rx="11" fill="none" stroke="#22d3ee" stroke-opacity=".3"/>')
+
+def empty_svg(msg):
+    w, h = 1000, 150
+    b = frame(w, h) + (f'<circle class="blink" cx="40" cy="62" r="5" fill="#ef4444"/>'
+        f'<text class="mono" x="60" y="68" font-size="20" fill="#f8fafc" letter-spacing="3">SIN SINCRONIZAR</text>'
+        f'<text class="mono" x="40" y="104" font-size="15" fill="#a5f3fc">{E(msg)}</text>') + deco(w, h)
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">{HEAD}{STYLE}{b}</svg>'
+
+def render(u):
+    cc = u["contributionsCollection"]; cal = cc["contributionCalendar"]
+    days = [x for w in cal["weeks"] for x in w["contributionDays"]]
+    cur, best = streaks(days)
+    repos = u["repositories"]["nodes"]; stars = sum(r["stargazerCount"] for r in repos)
+    langs = {}
+    for r in repos:
+        for e in r["languages"]["edges"]:
+            n = e["node"]; langs.setdefault(n["name"], [0, n["color"] or "#22d3ee"])[0] += e["size"]
+    tot = sum(v[0] for v in langs.values()) or 1
+    top = sorted(langs.items(), key=lambda kv: -kv[1][0])[:6]
+    w = 1000; h = 400
+    b = frame(w, h)
+    tiles = [("CONTRIBUCIONES", cal["totalContributions"]), ("RACHA ACTUAL", f"{cur} d"), ("MEJOR RACHA", f"{best} d"), ("REPOSITORIOS", u["repositories"]["totalCount"])]
+    for i, (k, v) in enumerate(tiles):
+        x = 30 + i * 238
+        b += (f'<rect x="{x}" y="28" width="220" height="84" rx="8" fill="#22d3ee" fill-opacity=".06" stroke="#22d3ee" stroke-opacity=".4"/>'
+              f'<text class="mono" x="{x+16}" y="55" font-size="13" letter-spacing="2" fill="#a5f3fc">{k}</text>'
+              f'<text class="mono" x="{x+16}" y="98" font-size="38" fill="#f8fafc" filter="url(#glow)">{E(str(v))}</text>')
+    # mapa de calor
+    b += '<text class="mono" x="30" y="146" font-size="13" letter-spacing="3" fill="#a5f3fc">// ACTIVIDAD · INCLUYE REPOS PRIVADOS</text>'
+    mx = max((x["contributionCount"] for x in days), default=1) or 1
+    cell, gap = 14, 3; x0, y0 = 30, 160
+    cols = cal["weeks"][-52:]
+    for wi, wk in enumerate(cols):
+        for di, d in enumerate(wk["contributionDays"]):
+            c = d["contributionCount"]; lvl = 0 if c == 0 else min(4, 1 + int(3 * (c - 1) / max(1, mx - 1)))
+            fill = ["#0f2a3a", "#0e6a80", "#1596b0", "#22d3ee", "#a5f3fc"][lvl]
+            b += f'<rect class="cell" x="{x0+wi*(cell+gap)}" y="{y0+di*(cell+gap)}" width="{cell}" height="{cell}" rx="3" fill="{fill}" style="animation-delay:{wi*0.03:.2f}s"/>'
+    # lenguajes
+    ly = 300
+    b += f'<text class="mono" x="30" y="{ly}" font-size="13" letter-spacing="3" fill="#a5f3fc">// LENGUAJES MÁS USADOS</text>'
+    bx, bw = 30, 940; cx = bx
+    for n, (sz, col) in top:
+        seg = bw * sz / tot
+        b += f'<rect class="grow" x="{cx:.1f}" y="{ly+14}" width="{max(seg-2,1):.1f}" height="16" rx="3" fill="{E(col)}"/>'; cx += seg
+    lx = 30
+    for n, (sz, col) in top:
+        label = f"{n} {100*sz/tot:.0f}%"
+        b += (f'<circle cx="{lx+6}" cy="{ly+56}" r="6" fill="{E(col)}"/>'
+              f'<text class="mono" x="{lx+18}" y="{ly+61}" font-size="14" fill="#f1f5f9">{E(label)}</text>'); lx += 18 + len(label) * 8.6 + 22
+    foot = f'{cc["totalCommitContributions"]} commits · {cc["totalPullRequestContributions"]} PRs · {cc["totalIssueContributions"]} issues · {stars} estrellas · actualizado {dt.date.today().isoformat()}'
+    b += f'<text class="mono" x="30" y="{h-18}" font-size="13" fill="#67e8f9">{E(foot)}</text>' + deco(w, h)
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">{HEAD}{STYLE}{b}</svg>'
+
+def main():
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    try:
+        if DEMO: data = demo_data()
+        elif not token: raise RuntimeError("falta el token GH_TOKEN")
+        else: data = fetch(token)
+        svg = render(data)
+    except Exception as e:
+        print("ERROR:", e, file=sys.stderr)
+        if os.path.exists(OUT) and not DEMO: sys.exit(1)   # conserva el ultimo panel bueno
+        svg = empty_svg("Esperando la primera sincronización (configura el secreto STATS_TOKEN).")
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    open(OUT, "w", encoding="utf-8").write(svg)
+    print("escrito", os.path.normpath(OUT))
+main()
