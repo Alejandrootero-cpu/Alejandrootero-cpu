@@ -80,7 +80,7 @@
 
 <img src="./hud/h_telemetria.svg" alt="Telemetría" width="100%" />
 
-<img src="./hud/telemetria.svg?v=1798256900" alt="Telemetría de GitHub: contribuciones, rachas y lenguajes" width="100%" />
+<img src="./hud/telemetria.svg?v=1798286816" alt="Telemetría de GitHub: contribuciones, rachas y lenguajes" width="100%" />
 
 </div>
 
